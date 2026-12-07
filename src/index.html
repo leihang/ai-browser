@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: https:" />
+  <title>AI 友好浏览器</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- 顶部标签栏（主进程浏览器视图从 90px 以下开始铺） -->
+  <div id="tabbar">
+    <div id="tabs"></div>
+    <button id="newTab" title="新建标签页（⌘T）">＋</button>
+  </div>
+
+  <!-- 工具栏 -->
+  <div id="toolbar">
+    <button id="back" title="后退">←</button>
+    <button id="forward" title="前进">→</button>
+    <button id="reload" title="刷新">⟳</button>
+    <input id="url" type="text" placeholder="输入网址，回车打开" spellcheck="false" />
+    <button id="go" class="primary">打开</button>
+    <button id="scrape" title="把当前页正文抽成 Markdown，清洗后存入抓取库">📄 抓取本页</button>
+    <button id="star" title="收藏当前页（⌘D）">☆</button>
+    <button id="panel" title="AI 助手 / 抓取 / 文库 / 历史 / 设置">🤖 AI 面板</button>
+  </div>
+
+  <!-- 右侧抽屉 -->
+  <div id="drawer">
+    <div class="tabs">
+      <button data-tab="ai" class="tab active">AI 助手</button>
+      <button data-tab="grab" class="tab">抓取</button>
+      <button data-tab="library" class="tab">文库</button>
+      <button data-tab="history" class="tab">历史</button>
+      <button data-tab="settings" class="tab">设置</button>
+    </div>
+
+    <!-- AI 助手 -->
+    <section id="tab-ai" class="tabpane active">
+      <textarea id="goal" rows="3" placeholder="用自然语言下达任务，例如：&#10;打开 github.com 搜索 trending，把今日热门仓库列表页抓下来保存"></textarea>
+      <div class="row">
+        <button id="agentGo" class="primary">开始执行</button>
+        <button id="agentStop">停止</button>
+        <label class="check" title="每步把页面截图交给视觉模型，能处理纯图片/canvas 页面（消耗更多 token）">
+          <input id="agentVision" type="checkbox" /> 视觉模式
+        </label>
+      </div>
+      <div id="agentLog"></div>
+    </section>
+
+    <!-- 抓取（单页 + 批量） -->
+    <section id="tab-grab" class="tabpane">
+      <div class="block">
+        <div class="block-title">单页抓取</div>
+        <div class="row">
+          <button id="scrape2" class="primary">抓当前页</button>
+          <button id="cleanPreview">预览清洗</button>
+          <button id="videoGo" title="探测当前页视频并转写成带时间戳文字（需 ffmpeg + ASR 接口）">🎬 视频</button>
+          <span id="scrapeMeta" class="meta"></span>
+        </div>
+        <textarea id="mdResult" readonly placeholder="抓取结果会显示在这里。抓取时自动做 Raw→Source 清洗（去页脚/备案/导航噪声，保留正文与互动数据），并写入抓取库。"></textarea>
+      </div>
+
+      <div class="block">
+        <div class="block-title">批量抓取</div>
+        <textarea id="batchUrls" rows="4" placeholder="每行一个网址，例如：&#10;https://example.com/a&#10;https://example.com/b&#10;（留空则用「自动翻页」模式，从当前页开始点下一页）"></textarea>
+        <div class="row">
+          <label class="inline">模式
+            <select id="batchMode">
+              <option value="list">网址列表</option>
+              <option value="next">自动翻页</option>
+            </select>
+          </label>
+          <label class="inline">页数上限
+            <input id="batchPages" type="number" min="1" max="100" value="10" style="width:64px" />
+          </label>
+        </div>
+        <div class="row">
+          <label class="check"><input id="batchClean" type="checkbox" checked /> 清洗</label>
+          <label class="check"><input id="batchRefine" type="checkbox" /> AI 精炼</label>
+          <label class="check"><input id="batchVision" type="checkbox" /> 图片转写</label>
+        </div>
+        <div class="row">
+          <button id="batchGo" class="primary">开始批量</button>
+          <button id="batchStop">停止</button>
+        </div>
+        <div id="batchLog" class="logbox"></div>
+      </div>
+    </section>
+
+    <!-- 文库 -->
+    <section id="tab-library" class="tabpane">
+      <div class="row">
+        <button id="libRefresh" class="primary">刷新</button>
+        <button id="libIndex">生成 index.md</button>
+        <button id="libOpenDir">打开文件夹</button>
+      </div>
+      <div id="libStats" class="meta"></div>
+      <input id="libSearch" type="text" placeholder="搜索标题 / 网址 / 站点…" />
+      <div id="libList" class="listbox"></div>
+    </section>
+
+    <!-- 历史 -->
+    <section id="tab-history" class="tabpane">
+      <div class="tabs sub">
+        <button data-sub="hist" class="subtab active">历史</button>
+        <button data-sub="bookmarks" class="subtab">书签</button>
+        <button data-sub="downloads" class="subtab">下载</button>
+      </div>
+      <div class="row">
+        <button id="histRefresh">刷新</button>
+        <button id="histClear">清空当前列表</button>
+      </div>
+      <input id="histSearch" type="text" placeholder="搜索…" />
+      <div id="histList" class="listbox"></div>
+    </section>
+
+    <!-- 设置 -->
+    <section id="tab-settings" class="tabpane">
+      <label>接口地址（OpenAI 兼容）
+        <input id="baseURL" type="text" placeholder="https://api.deepseek.com/v1" />
+      </label>
+      <label>模型
+        <input id="model" type="text" placeholder="deepseek-chat" />
+      </label>
+      <label>API Key
+        <input id="apiKey" type="password" placeholder="sk-..." />
+      </label>
+      <label>最大步数
+        <input id="maxSteps" type="number" min="1" max="30" />
+      </label>
+      <hr />
+      <div class="block-title">抓取与清洗</div>
+      <label class="check"><input id="cleanOnScrape" type="checkbox" /> 抓取时自动清洗（纯代码，去噪声）</label>
+      <label class="check"><input id="allowEval" type="checkbox" /> 允许 eval（在页面执行 JS，高风险）</label>
+      <label class="check"><input id="refineOnScrape" type="checkbox" /> 抓取时 AI 精炼成 source 页（消耗 token）</label>
+      <hr />
+      <div class="block-title">图片转写</div>
+      <label class="check">
+        <input id="visionEnabled" type="checkbox" /> 抓取时把图片转成文字（多模态转写）
+      </label>
+      <label>视觉模型名（OpenAI 兼容视觉接口）
+        <input id="vlModel" type="text" placeholder="qwen-vl-plus / glm-4v-flash / gpt-4o-mini" />
+      </label>
+      <label>视觉接口地址 / Key（留空复用上方）
+        <input id="vlBaseURL" type="text" placeholder="https://open.bigmodel.cn/api/paas/v4" />
+        <input id="vlApiKey" type="password" placeholder="留空复用上面的 API Key" style="margin-top:6px" />
+      </label>
+      <label>每页最多转写图片数
+        <input id="vlMaxImages" type="number" min="1" max="20" />
+      </label>
+      <hr />
+      <div class="block-title">视频转写（需 ffmpeg）</div>
+      <label class="check"><input id="videoEnabled" type="checkbox" /> 抓取时转写页面里的视频</label>
+      <label>ASR 模型 / 接口 / Key（留空复用上方）
+        <input id="asrModel" type="text" placeholder="whisper-1" />
+        <input id="asrBaseURL" type="text" placeholder="https://api.openai.com/v1" style="margin-top:6px" />
+        <input id="asrApiKey" type="password" placeholder="留空复用上面的 API Key" style="margin-top:6px" />
+      </label>
+      <hr />
+      <button id="saveCfg" class="primary">保存配置</button>
+      <button id="statsReset" style="margin-top:8px">重置用量统计</button>
+      <hr />
+      <div class="meta" id="appInfo"></div>
+      <div class="meta" id="usageInfo"></div>
+      <p class="tip">外部 AI / 脚本可用 HTTP 接口驱动浏览器：<br />
+        POST http://127.0.0.1:<span class="port"></span>/api/action<br />
+        Header：x-ai-token: 上面的令牌<br />
+        支持 action：snapshot / navigate / click / type / scroll / wait / scrape / clean / library / batch / tabs…<br />
+        Playwright 还可用 CDP 端口 <span class="cdp"></span> 接管；<br />
+        MCP 客户端可运行：node src/main/mcp-server.js</p>
+    </section>
+  </div>
+
+  <script src="renderer.js"></script>
+</body>
+</html>

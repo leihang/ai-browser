@@ -1,0 +1,26 @@
+# 依赖与构建产物
+node_modules/
+dist/
+out/
+
+# 抓取内容（可能含个人数据/受版权保护内容，不入库）
+scraped/
+
+# 系统文件
+.DS_Store
+
+# 敏感文件：凭据类一律不入库
+# （正常情况下它们位于 Electron userData 目录，不在项目内；
+#   此处为防御性忽略，避免有人把 userData 指到项目目录或手动复制进来）
+config.json
+token.txt
+Cookies
+Cookies-journal
+*.log
+.env
+.env.*
+
+# 测试/临时配置目录（不要把凭据放进项目目录）
+.userdata/
+.test-userdata/
+
