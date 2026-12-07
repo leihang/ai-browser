@@ -1,13 +1,11 @@
 # AI 友好浏览器
 
-> LLM Wiki 课程实操项目：复刻课程中因法律原因不共享的「Electron + AI 浏览器自动化抓取工具」，
-> 作为 LLM Wiki 六步流水线的**第①步（数据抓取）**，并内置可被 AI 直接驱动的浏览能力。
+「Electron + AI 浏览器自动化抓取工具」，
 
 ---
 
 ## 一、它解决什么问题
 
-课程《LLM Wiki 实操》的主线是：
 
 ```
 ① 数据抓取 → ② Raw→Source 清洗 → ③ 关键词提取 → ④ 建词条空壳 → ⑤ 打双向链接 → ⑥ 生成 index
@@ -17,7 +15,6 @@
 抓取方案有三档：API 接口（企业内部系统，90% 走这条）、爬虫（有网页没 API 的老系统）、
 **RPA/浏览器自动化（反爬严苛站点）**。本项目对准第三档：**基于 Electron 开发自己的浏览器，模拟真人操作而非发 HTTP 请求**。
 
-课程中老师的抓取工具因法律边界不共享代码（个人学习研究合法，传播/商业化有风险），本项目据此自行实现。
 
 **合规提醒**：请仅用于个人学习研究，遵守目标站点 robots.txt 与访问频率限制，不要抓取个人隐私数据。
 
@@ -96,14 +93,6 @@ npm start
 
 ### 数据与隐私（提交到 git 前必看）
 
-**所有凭据都存放在 Electron userData 目录，不在项目目录内**，因此不会被提交：
-
-| 数据 | 位置（macOS） | 是否入库 |
-|---|---|---|
-| API Key、模型配置 | `~/Library/Application Support/ai-browser/config.json` | ❌ |
-| 本地接口令牌 | `~/Library/Application Support/ai-browser/token.txt` | ❌ |
-| 网站登录 Cookie | 同上（`Cookies` 等文件） | ❌ |
-| 抓取内容 | 项目内 `scraped/` | ❌（已 gitignore） |
 
 注意事项：
 - 不要把 `config.json` / `token.txt` 手动复制进项目目录
