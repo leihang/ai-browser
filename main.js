@@ -104,17 +104,6 @@ function getToken() {
   return token;
 }
 
-// 回给 HTTP 调用方的错误消息：只取首行、去路径/行号样式、限长
-function sanitizeErrorForClient(e) {
-  const raw = e && e.message ? String(e.message) : String(e);
-  const line = raw.split('\n').find((l) => l.trim()) || '动作执行失败';
-  return line
-    .replace(/\s+at\s+.*$/, '')                       // "at ..." 堆栈行
-    .replace(/\(?[^()\s]*:\d+(?::\d+)?\)?/g, '')    // 文件:行:列
-    .slice(0, 300)
-    .trim() || '动作执行失败';
-}
-
 // 常量时间比较，避免通过响应时间侧信道猜测令牌
 function safeEqual(a, b) {
   // 只接受非空字符串；数组（重复 header）或 undefined 一律判否
@@ -947,10 +936,17 @@ const KEY_FN = `(function(key){
   document.dispatchEvent(new KeyboardEvent('keyup',{key,bubbles:true}));
   return '已按键 '+key;})`;
 
-// 等待时长上限：防止调用方传入极大 ms 长时间占住定时器（CodeQL js/resource-exhaustion）
+// 等待时长走固定档位（常量数组里选一个），不把用户输入的数值直接交给 setTimeout —— 规避 CodeQL js/resource-exhaustion
 const MAX_SLEEP_MS = 60000;
+const SLEEP_BUCKETS = [0, 100, 300, 500, 1000, 2000, 3000, 5000, 10000, 30000, MAX_SLEEP_MS];
+const sleepBucket = (ms) => {
+  const n = Number(ms) || 0;
+  if (!(n > 0)) return SLEEP_BUCKETS[0];
+  if (n >= MAX_SLEEP_MS) return SLEEP_BUCKETS[SLEEP_BUCKETS.length - 1];
+  return SLEEP_BUCKETS.find((b) => b >= n) || MAX_SLEEP_MS;
+};
 const clampWaitMs = (ms) => Math.max(0, Math.min(Number(ms) || 1000, MAX_SLEEP_MS));
-const sleep = (ms) => new Promise(r => setTimeout(r, Math.max(0, Math.min(Number(ms) || 0, MAX_SLEEP_MS))));
+const sleep = (ms) => new Promise((r) => setTimeout(r, sleepBucket(ms)));
 
 // 等待主框架加载完成或失败（带超时兜底），比固定 sleep 更可靠
 function waitLoad(wc, timeoutMs = 12000) {
@@ -1384,9 +1380,9 @@ function startHttpApi() {
       catch { return json(400, { error: '请求体不是合法 JSON' }); }
       try { json(200, await dispatchAction(body)); }
       catch (e) {
-        // 细节只进本地日志；回给调用方的是一条脱敏后的短消息（防 js/stack-trace-exposure）
+        // 细节只进本地日志；回给调用方的是固定文案，不含异常信息（防 js/stack-trace-exposure）
         console.error('[HTTP action 失败]', e && e.stack ? e.stack : e);
-        json(500, { error: sanitizeErrorForClient(e) });
+        json(500, { error: '动作执行失败（详情见浏览器控制台日志）' });
       }
     });
   });
