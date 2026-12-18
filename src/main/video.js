@@ -120,7 +120,7 @@ function expandIPv6(h) {
 }
 
 function isPrivateHost(host) {
-  let h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '');
+  let h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
   if (!h) return true;
   if (h === 'localhost') return true;
   if (h.endsWith('.local') || h.endsWith('.internal') || h.endsWith('.localhost')) return true;
@@ -202,6 +202,7 @@ async function fetchGuarded(rawUrl, headers, init = {}, maxHops = 4) {
     }
     const resp = await pinnedFetch(current, { ...init, headers: hdrs, redirect: 'manual' });
     if (resp.status >= 300 && resp.status < 400) {
+      try { if (resp.body && typeof resp.body.cancel === 'function') await resp.body.cancel(); } catch { /* ignore */ }
       const loc = resp.headers.get('location');
       if (!loc) throw new Error('重定向缺少 Location');
       const next = new URL(loc, current).toString();
@@ -248,8 +249,7 @@ function getPinnedDispatcher() {
       lookup(hostname, options, callback) {
         dns.lookup(hostname, options, (err, address, family) => {
           if (err) return callback(err);
-          // options.all 为真时 address 是数组，必须逐个校验，
-          // 否则「第一个公网、后面内网」仍可能连到内网地址
+          // options.all 为真时 address 是 [{address, family}] 数组，必须逐个校验
           const list = Array.isArray(address) ? address : [{ address, family }];
           for (const entry of list) {
             const ip = entry && entry.address;
@@ -257,7 +257,10 @@ function getPinnedDispatcher() {
               return callback(new Error(`连接被拒绝：${hostname} 解析到内网地址 ${ip || '未知'}`));
             }
           }
-          return callback(null, address, family);
+          // 按 dns.lookup 的契约回传：all → 数组；否则 → (address, family)
+          if (options && options.all) return callback(null, list);
+          const first = list[0] || {};
+          return callback(null, first.address, first.family);
         });
       },
     },
@@ -438,7 +441,12 @@ async function callAsrDashScopeChat(audioPath, cfg, timeoutMs) {
   const model = cfg.asrModel || 'qwen3-asr-flash';
   const language = cfg.asrLanguage || 'zh';
 
-  const b64 = (await fs.promises.readFile(audioPath)).toString('base64');
+  const audioBuf = await fs.promises.readFile(audioPath);
+  const MAX_ASR_AUDIO = 30 * 1024 * 1024; // 30MB 原始 wav（base64 后约 40MB）
+  if (audioBuf.length > MAX_ASR_AUDIO) {
+    throw new Error(`音频过大（${(audioBuf.length / 1024 / 1024).toFixed(1)}MB），超过 ${MAX_ASR_AUDIO / 1024 / 1024}MB 上限，请换短视频再试`);
+  }
+  const b64 = audioBuf.toString('base64');
   const payload = {
     model,
     messages: [{
@@ -681,7 +689,7 @@ function wavDurationSec(filePath) {
     while (offset + 8 <= buf.length) {
       const id = buf.toString('ascii', offset, offset + 4);
       const size = buf.readUInt32LE(offset + 4);
-      if (id === 'fmt ') byteRate = buf.readUInt32LE(offset + 16);
+      if (id === 'fmt ' && size >= 16 && offset + 16 + 4 <= buf.length) byteRate = buf.readUInt32LE(offset + 16);
       if (id === 'data') {
         if (!byteRate) return 0;
         return Math.round(Math.min(size, buf.length - offset - 8) / byteRate);
