@@ -104,6 +104,17 @@ function getToken() {
   return token;
 }
 
+// 回给 HTTP 调用方的错误消息：只取首行、去路径/行号样式、限长
+function sanitizeErrorForClient(e) {
+  const raw = e && e.message ? String(e.message) : String(e);
+  const line = raw.split('\n').find((l) => l.trim()) || '动作执行失败';
+  return line
+    .replace(/\s+at\s+.*$/, '')                       // "at ..." 堆栈行
+    .replace(/\(?[^()\s]*:\d+(?::\d+)?\)?/g, '')    // 文件:行:列
+    .slice(0, 300)
+    .trim() || '动作执行失败';
+}
+
 // 常量时间比较，避免通过响应时间侧信道猜测令牌
 function safeEqual(a, b) {
   // 只接受非空字符串；数组（重复 header）或 undefined 一律判否
@@ -936,7 +947,10 @@ const KEY_FN = `(function(key){
   document.dispatchEvent(new KeyboardEvent('keyup',{key,bubbles:true}));
   return '已按键 '+key;})`;
 
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+// 等待时长上限：防止调用方传入极大 ms 长时间占住定时器（CodeQL js/resource-exhaustion）
+const MAX_SLEEP_MS = 60000;
+const clampWaitMs = (ms) => Math.max(0, Math.min(Number(ms) || 1000, MAX_SLEEP_MS));
+const sleep = (ms) => new Promise(r => setTimeout(r, Math.max(0, Math.min(Number(ms) || 0, MAX_SLEEP_MS))));
 
 // 等待主框架加载完成或失败（带超时兜底），比固定 sleep 更可靠
 function waitLoad(wc, timeoutMs = 12000) {
@@ -1258,7 +1272,7 @@ async function runAgent(goal, opts = {}) {
         case 'click': observation = await actClick(loc); break;
         case 'type': observation = await actType(loc, a.text, a.key); break;
         case 'scroll': observation = await actScroll(a.y); break;
-        case 'wait': await sleep(Number(a.ms) || 1000); observation = `等待 ${a.ms || 1000}ms`; break;
+        case 'wait': { const ms = clampWaitMs(a.ms); await sleep(ms); observation = `等待 ${ms}ms`; break; }
         case 'screenshot': { const shot = await captureScreenshot(); observation = `已截图 ${shot.w}x${shot.h}（${Math.round(shot.b64.length / 1024)}KB）`; emit({ type: 'screenshot', step, w: shot.w, h: shot.h }); break; }
         // extract 是 Agent 的「看一眼」动作，每步都会调用：跳过图片转写，避免 步数×图片数 的视觉调用开销
         case 'extract': { const r = await extractMarkdown({ vision: false }); observation = `抽取成功，正文前 800 字：\n${r.markdown.slice(0, 800)}`; break; }
@@ -1300,7 +1314,7 @@ async function dispatchAction(body) {
     case 'click': return { observation: await actClick(locatorFrom(body)) };
     case 'type': return { observation: await actType(locatorFrom(body), body.text, body.key) };
     case 'scroll': return { observation: await actScroll(body.y) };
-    case 'wait': await sleep(Number(body.ms) || 1000); return { observation: 'ok' };
+    case 'wait': await sleep(clampWaitMs(body.ms)); return { observation: 'ok' };
     case 'scrape': {
       const r = await extractMarkdown({ vision: body.vision !== false });
       return await saveToLibrary({ ...r, name: body.name, doClean: body.clean, doRefine: body.refine });
@@ -1369,7 +1383,11 @@ function startHttpApi() {
       try { body = JSON.parse(raw || '{}'); }
       catch { return json(400, { error: '请求体不是合法 JSON' }); }
       try { json(200, await dispatchAction(body)); }
-      catch (e) { json(500, { error: e && e.message ? e.message : String(e) }); }
+      catch (e) {
+        // 细节只进本地日志；回给调用方的是一条脱敏后的短消息（防 js/stack-trace-exposure）
+        console.error('[HTTP action 失败]', e && e.stack ? e.stack : e);
+        json(500, { error: sanitizeErrorForClient(e) });
+      }
     });
   });
   server.on('error', (e) => {

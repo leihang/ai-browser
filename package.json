@@ -66,5 +66,11 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true
     }
+  },
+  "overrides": {
+    "tar": "^8.1.9",
+    "minimatch": "^11.0.8",
+    "glob": "^14.0.6",
+    "semver": "^7.8.6"
   }
 }
