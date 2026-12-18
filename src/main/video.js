@@ -178,10 +178,14 @@ const SENSITIVE_HEADERS = new Set([
   'x-api-key', 'x-ai-token', 'x-csrf-token', 'x-xsrf-token',
 ]);
 
+const SENSITIVE_HEADER_RE = /^(cookie|authorization)$|^x-.*(key|token|auth|secret)/i;
+
 function stripSensitiveHeaders(headers) {
   const out = {};
   for (const [k, v] of Object.entries(headers || {})) {
-    if (!SENSITIVE_HEADERS.has(String(k).toLowerCase())) out[k] = v;
+    const key = String(k).toLowerCase();
+    if (SENSITIVE_HEADERS.has(key) || SENSITIVE_HEADER_RE.test(key)) continue;
+    out[k] = v;
   }
   return out;
 }
@@ -410,7 +414,7 @@ async function transcribeVideo(wc, videoUrl, cfg, opts) {
     const apiDuration = toFiniteNumber(data.duration, NaN);
     const durationSec = Number.isFinite(lastEnd) && lastEnd > 0
       ? lastEnd
-      : (Number.isFinite(apiDuration) && apiDuration > 0 ? apiDuration : wavDurationSec(audioPath));
+      : (Number.isFinite(apiDuration) && apiDuration > 0 ? apiDuration : await wavDurationSec(audioPath));
 
     return {
       text,
@@ -516,7 +520,7 @@ async function buildDownloadHeaders(wc, url) {
     let sameOrigin = false;
     try {
       const pageUrl = typeof wc.getURL === 'function' ? wc.getURL() : '';
-      sameOrigin = !!(pageUrl && new URL(pageUrl).origin === new URL(url).origin);
+      sameOrigin = !!(pageUrl && new URL(pageUrl).origin === new URL(url, pageUrl).origin);
     } catch { sameOrigin = false; }
     if (!sameOrigin) return headers;
     headers.Referer = wc.getURL();
@@ -548,16 +552,22 @@ async function readBodyLimited(resp, maxBytes) {
   const reader = resp.body.getReader();
   const chunks = [];
   let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    const chunk = Buffer.from(value);
-    total += chunk.length;
-    if (total > maxBytes) {
-      try { await reader.cancel(); } catch { /* 忽略取消异常 */ }
-      throw userError(tooLargeMsg(maxBytes));
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = Buffer.from(value);
+      total += chunk.length;
+      if (total > maxBytes) {
+        try { await reader.cancel(); } catch { /* 忽略取消异常 */ }
+        throw userError(tooLargeMsg(maxBytes));
+      }
+      chunks.push(chunk);
     }
-    chunks.push(chunk);
+  } catch (e) {
+    // 读流异常（超时中止等）也要释放底层连接，避免悬挂
+    try { await reader.cancel(); } catch { /* ignore */ }
+    throw e;
   }
   return Buffer.concat(chunks);
 }
@@ -680,24 +690,31 @@ function fmtTime(sec) {
 
 // 按时间戳组装 Markdown；没有 segments 时直接输出整段文字（保留头部）
 // 从 WAV 头算时长（DashScope 的 qwen3-asr-flash 不返回 segments/duration，用作兜底）
-function wavDurationSec(filePath) {
+async function wavDurationSec(filePath) {
+  let h = null;
   try {
-    const buf = fs.readFileSync(filePath);
-    if (buf.length < 44 || buf.toString('ascii', 0, 4) !== 'RIFF') return 0;
+    // 只读文件头（4KB），避免把几十 MB 的 WAV 整个读进来阻塞主进程
+    h = await fs.promises.open(filePath, 'r');
+    const buf = Buffer.alloc(4096);
+    const { bytesRead } = await h.read(buf, 0, buf.length, 0);
+    const head = buf.subarray(0, bytesRead);
+    if (head.length < 44 || head.toString('ascii', 0, 4) !== 'RIFF') return 0;
+    const stat = await h.stat();
     let offset = 12;
     let byteRate = 0;
-    while (offset + 8 <= buf.length) {
-      const id = buf.toString('ascii', offset, offset + 4);
-      const size = buf.readUInt32LE(offset + 4);
-      if (id === 'fmt ' && size >= 16 && offset + 16 + 4 <= buf.length) byteRate = buf.readUInt32LE(offset + 16);
+    while (offset + 8 <= head.length) {
+      const id = head.toString('ascii', offset, offset + 4);
+      const size = head.readUInt32LE(offset + 4);
+      if (id === 'fmt ' && size >= 16 && offset + 16 + 4 <= head.length) byteRate = head.readUInt32LE(offset + 16);
       if (id === 'data') {
         if (!byteRate) return 0;
-        return Math.round(Math.min(size, buf.length - offset - 8) / byteRate);
+        return Math.round(Math.min(size, stat.size - offset - 8) / byteRate);
       }
       offset += 8 + size + (size % 2);
     }
     return 0;
   } catch { return 0; }
+  finally { if (h) { try { await h.close(); } catch { /* ignore */ } } }
 }
 
 function buildMarkdown(segments, fullText, durationSec) {
