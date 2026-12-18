@@ -51,7 +51,7 @@
 ### 对外接口
 | 接口 | 用途 |
 |---|---|
-| **HTTP 工具接口** | `POST http://127.0.0.1:18765/api/action`，令牌校验，18 个动作 |
+| **HTTP 工具接口** | `POST http://127.0.0.1:18765/api/action`，令牌校验，20 个动作 |
 | **MCP 服务器** | `node src/main/mcp-server.js`，14 个工具，可被 Claude Code / Cursor 等直接调用 |
 | **CDP 端口** | `9222`，Playwright / Puppeteer 可 `connectOverCDP` 接管 |
 
@@ -80,6 +80,7 @@ npm start
 | 抓取时 AI 精炼 | 默认关。生成 source 页，**消耗 token** |
 | 图片转写 | 默认关。需填视觉模型（如 `qwen-vl-plus`、`glm-4v-flash`） |
 | 视频转写 | 默认关。需系统装 ffmpeg + ASR 接口（如 `whisper-1`） |
+| 允许 eval | **默认关（高风险）**。开启后 HTTP 的 `eval` 动作才能在页面执行任意 JS |
 
 > macOS 装 ffmpeg：`brew install ffmpeg`
 
@@ -171,6 +172,8 @@ curl -X POST http://127.0.0.1:18765/api/action \
 | `batch` | `urls` 或 `followNext`, `maxPages` | 批量抓取 |
 | `tabs` / `tab:new` / `tab:activate` / `tab:close` | `id`, `url` | 标签管理 |
 | `info` | — | 当前页与标签概览 |
+| `eval` | `script` | 在页面执行 JS。**默认关闭**，需在设置里勾选「允许 eval」 |
+| `quit` | — | 优雅退出（Cookie 正常保存） |
 
 ---
 

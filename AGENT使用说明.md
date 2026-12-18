@@ -45,7 +45,7 @@ npm start
 
 ### 4. 常用动作
 
-`snapshot` / `navigate` / `click` / `type` / `scroll` / `wait` / `extract` / `save` / `scrape` / `library` / `batch` / `tabs` / `info` / `quit`
+`snapshot` / `navigate` / `click` / `type` / `scroll` / `wait` / `extract` / `save` / `scrape` / `library` / `batch` / `tabs` / `info` / `eval` / `quit`
 
 ---
 
