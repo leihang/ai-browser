@@ -1,9 +1,9 @@
-// clean.js —— Raw → Source 清洗（课程流水线第②步）
-// 设计原则（来自课程）：清洗是确定性规则，纯代码完成，不消耗大模型；
+// clean.js —— Raw → Source 清洗
+// 设计原则：清洗是确定性规则，纯代码完成，不消耗大模型；
 // 只有「AI 精炼成 source 页」（Lab1 模板）才需要调模型。
 //
 // 删除：页脚备案/许可证/版权、社交导流、导航链接行、空链接、JavaScript 提示、重复噪声行
-// 保留：正文、图片 alt 痕迹、互动数据（点赞/评论/收藏 —— 课程特意保留，用于判断受欢迎程度）
+// 保留：正文、图片 alt 痕迹、互动数据（点赞/评论/收藏 —— 特意保留，用于判断受欢迎程度）
 
 // 每行超过这个长度就不当噪声删（避免误删含"版权"字样的正文段落）
 const NOISE_MAX_LEN = 140;
@@ -27,7 +27,7 @@ const NOISE_RULES = [
   /^\s*(广告|推广|赞助内容|Sponsored)\s*$/i,
 ];
 
-// 互动数据：课程要求保留（点赞/评论/收藏等），单独抽出来标注
+// 互动数据：特意保留（点赞/评论/收藏等），单独抽出来标注
 const INTERACT_RE = /(点赞|获赞|赞同|评论|回复|收藏|转发|分享|浏览|阅读|播放)[^\d]{0,6}(\d[\d,\.]*\s*(万|w|k|千)?)|(\d[\d,\.]*\s*(万|w|k|千)?)\s*(次|个|条)?\s*(点赞|评论|收藏|转发|浏览|阅读|播放)/i;
 
 const isNavLine = (line) => {
@@ -121,7 +121,7 @@ function hostOf(url) {
 }
 
 /**
- * 组装 source 页（对课程三层的 Raw→Source 中间态）
+ * 组装 source 页（Raw→Source 中间态）
  */
 function toSourcePage({ title, url, body, interact = [], stats = {}, stamp }) {
   body = typeof body === 'string' ? body : '';
@@ -143,7 +143,7 @@ function toSourcePage({ title, url, body, interact = [], stats = {}, stamp }) {
   return `# ${title}\n\n${meta.join('\n')}\n${interactBlock}\n---\n\n${body}\n`;
 }
 
-// ---------------- AI 精炼（课程 Lab1 模板，可选，消耗模型） ----------------
+// ---------------- AI 精炼（模板，可选，消耗模型） ----------------
 const REFINE_PROMPT = `你是 LLM Wiki 编译器。根据给定网页原文，输出一页 Wiki/source Markdown。
 
 硬性规则：

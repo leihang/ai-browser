@@ -52,7 +52,7 @@ t('删除页脚噪声但保留正文', () => {
   assert.ok(r.stats.removedLines >= 6, `应至少删 6 行，实际 ${r.stats.removedLines}`);
 });
 
-t('互动数据单独抽出（课程要求保留）', () => {
+t('互动数据单独抽出（按设计保留）', () => {
   const r = cleanMarkdown('正文一段\n\n点赞 1286 · 评论 34 · 收藏 209\n\n浏览 3021');
   assert.strictEqual(r.interact.length, 2, `应抽 2 条，实际 ${r.interact.length}`);
   assert.ok(r.interact[0].includes('1286'));
@@ -70,7 +70,7 @@ t('压缩多余空行', () => {
   assert.ok(!/\n{3,}/.test(r.body), '不应有 3 个以上连续换行');
 });
 
-t('toSourcePage 输出课程式 source 头', () => {
+t('toSourcePage 输出 source 头', () => {
   const md = toSourcePage({ title: '测试', url: 'https://a.com/x', body: '正文', interact: ['点赞 5'], stats: { rawChars: 100, cleanChars: 50, removedLines: 3, interactCount: 1 } });
   assert.ok(md.includes('> 原始链接：https://a.com/x'));
   assert.ok(md.includes('> 来源域名：a.com'));

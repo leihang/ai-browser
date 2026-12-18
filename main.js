@@ -59,16 +59,16 @@ const defaultConfig = {
   apiKey: '',
   model: 'deepseek-chat',
   maxSteps: 12,
-  // 图片多模态转写（课程：抓取的图片/视频调多模态模型转成文字）
+  // 图片多模态转写（抓取的图片/视频调多模态模型转成文字）
   visionEnabled: false,
   vlModel: 'qwen-vl-plus', // 视觉模型名（智谱 glm-4v-flash 免费 / OpenAI gpt-4o-mini 等）
   vlBaseURL: '',            // 视觉模型接口地址，留空则复用 baseURL
   vlApiKey: '',             // 视觉模型 Key，留空则复用 apiKey
   vlMaxImages: 5,           // 每页最多转写图片数（控制成本）
-  // Raw → Source 清洗（课程第②步）
+  // Raw → Source 清洗
   cleanOnScrape: true,      // 抓取时自动跑纯代码清洗（去页脚/备案/导航噪声）
   refineOnScrape: false,    // 抓取时额外调模型精炼成 source 页（Lab1 模板，消耗 token）
-  // 视频转写（课程：视频内容转成带时间戳文字）
+  // 视频转写（视频内容转成带时间戳文字）
   respectRobots: true,      // 批量抓取前检查目标站 robots.txt（合规）
   humanize: true,           // 拟人化交互：贝塞尔鼠标轨迹 + 可信点击 + 随机停顿
   allowEval: false,         // 是否允许 HTTP eval 动作（在页面执行任意 JS，高风险，默认关闭）
@@ -115,7 +115,7 @@ function safeEqual(a, b) {
   try { return crypto.timingSafeEqual(ba, bb); } catch { return false; }
 }
 
-// 抓取结果目录（课程里的 Raw 层）
+// 抓取结果目录（Raw 层）
 // 打包成 .app 后 getAppPath() 指向应用包内部（可能只读、且不应写入），
 // 打包版把抓取结果放到「文稿/AI友好浏览器/抓取结果」；开发版仍用项目内 scraped/
 const APP_PATH = app.getAppPath();
@@ -442,7 +442,7 @@ async function extractMarkdown({ vision = true } = {}) {
   } catch { article = null; }
 
   const td = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced' });
-  // 图片转写：可见图先占位，稍后调多模态模型把占位符换成文字描述（课程同款思路）
+  // 图片转写：可见图先占位，稍后调多模态模型把占位符换成文字描述
   // 注意：不看 lazyload 的 data-src（常是无效占位图），srcset 在 JSDOM 里不解析也忽略
   td.addRule('imageTranscribe', { filter: 'img', replacement: (_c, node) => {
     const src = node.getAttribute('src') || '';
@@ -489,7 +489,7 @@ async function extractMarkdown({ vision = true } = {}) {
     body = body.replace(/<!--IMG [^>]*-->/g, ''); // 未启用转写：丢占位符
   }
 
-  // ---- 视频转写（课程：视频内容转成带时间戳文字）----
+  // ---- 视频转写（视频内容转成带时间戳文字）----
   if (vision && cfg.videoEnabled && video) {
     try {
       const vids = await video.detectVideos(wc);
@@ -612,7 +612,7 @@ function safeName(s) {
   return (s || 'page').replace(/[\\/:*?"<>|#\s]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 80) || 'page';
 }
 
-// ---------- Raw → Source 清洗 + 入库（课程第②步 + 抓取库） ----------
+// ---------- Raw → Source 清洗 + 入库（+ 抓取库） ----------
 // 统一入口：抽取 → 清洗 → （可选 AI 精炼）→ 写文件 → 更新 manifest → 刷新 index.md
 async function saveToLibrary({ title, url, markdown, name, doClean, doRefine, vision = true }) {
   const cfg = loadConfig();

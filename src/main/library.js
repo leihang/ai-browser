@@ -1,5 +1,5 @@
 // library.js —— 抓取库：manifest 索引、去重与增量、index.md 生成
-// 对应课程：Raw 层的资产管理 + 第⑥步 index 目录的雏形
+// Raw 层的资产管理 + index 目录
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -76,7 +76,7 @@ const fmtTime = (iso) => (iso || '').replace('T', ' ').slice(0, 16);
 // Markdown 链接里的文件名：保留中文（Obsidian/编辑器更友好），只转义空格与括号
 const linkSafe = (f) => String(f).replace(/ /g, '%20').replace(/\(/g, '%28').replace(/\)/g, '%29');
 
-/** 生成 index.md 目录（课程第⑥步雏形：按来源站点分栏 + 统计） */
+/** 生成 index.md 目录（按来源站点分栏 + 统计） */
 function writeIndex(dir, m) {
   const byHost = new Map();
   for (const p of m.pages) {
