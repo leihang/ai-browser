@@ -2,6 +2,14 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)：`MAJOR.MINOR.PATCH`
 
+## [1.2.1] - 2026-12-18
+
+### 修复
+- `readBodyLimited` 读流异常时 cancel，避免连接悬挂
+- `stripSensitiveHeaders` 改模式匹配（覆盖 `x-*-key/token/auth/secret`）
+- `buildDownloadHeaders` 相对 URL 先按页面地址解析再判同源
+- `wavDurationSec` 改 async，只读 4KB 头 + stat（不再 `readFileSync` 阻塞主进程）
+
 ## [1.2.0] - 2026-12-18
 
 ### 新增

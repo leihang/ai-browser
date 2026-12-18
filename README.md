@@ -2,7 +2,7 @@
 
 「Electron + AI 浏览器自动化抓取工具」，
 
-> 当前版本 **1.2.0** ｜ 变更记录见 [CHANGELOG.md](./CHANGELOG.md)
+> 当前版本 **1.2.1** ｜ 变更记录见 [CHANGELOG.md](./CHANGELOG.md)
 
 ---
 
