@@ -28,7 +28,7 @@
 | 多标签页 | 每标签独立渲染进程，后台标签隐藏但可继续加载 |
 | 快捷键 | `⌘T` 新建 / `⌘W` 关闭 / `⌘D` 收藏 / `⌘1~9` 切换 / `⌘L` 地址栏 |
 | 历史 / 书签 / 下载 | 本地 JSON 存储，面板内可搜索、移除 |
-| 反爬增强 | 隐藏 `navigator.webdriver`、UA 去除 Electron 标识、批量抓取随机延迟 |
+| 反爬增强 | 隐藏 `navigator.webdriver`、UA 去 Electron 标识、批量随机延迟、**拟人化交互**（贝塞尔鼠标轨迹 + 可信点击 + 随机停顿） |
 
 ### 抓取与清洗（P0）
 | 功能 | 说明 |
@@ -37,6 +37,7 @@
 | **Raw→Source 清洗** | 纯代码去噪：备案/许可证/版权/社交导流/导航链接行/重复行；**互动数据单独保留** |
 | **AI 精炼** | 可选：按课程 Lab1 模板生成 `核心主题/关键要点/关键词标签/相关实体`，内嵌 `[[双向链接]]` |
 | **批量抓取** | 网址列表模式 + 自动翻页模式（自动找「下一页」），串行 + 随机延迟 |
+| **合规抓取** | 批量前查目标站 robots.txt（禁止即跳过）；429/503 退避重试一次；检测到验证码暂停并提示手动完成 |
 | **抓取库** | `manifest.json` 记录每篇；**内容指纹去重与增量**（unchanged/updated/added）；生成 `index.md` 目录 |
 
 ### AI 能力（P1）
@@ -81,6 +82,8 @@ npm start
 | 图片转写 | 默认关。需填视觉模型（如 `qwen-vl-plus`、`glm-4v-flash`） |
 | 视频转写 | 默认关。需系统装 ffmpeg + ASR 接口。`asrModel` 填 `whisper-1` 走 OpenAI `/audio/transcriptions` 兼容接口；填 `qwen3-asr-flash` 等 `qwen*` 模型自动走 DashScope chat 通道 |
 | 允许 eval | **默认关（高风险）**。开启后 HTTP 的 `eval` 动作才能在页面执行任意 JS |
+| 遵守 robots.txt | 默认开（`respectRobots`）。批量抓取前检查目标站 robots.txt，禁止的 URL 直接跳过 |
+| 拟人化交互 | 默认开（`humanize`）。贝塞尔鼠标轨迹 + 可信点击 + 随机停顿；设 `false` 退回 JS 直接点击 |
 
 > macOS 装 ffmpeg：`brew install ffmpeg`
 
@@ -179,8 +182,21 @@ curl -X POST http://127.0.0.1:18765/api/action \
 
 ## 七、已知限制
 
-- **已用真实服务验证（2026-12-18）**：qwen3-vl-plus 图片描述（3 张图）、qwen3-asr-flash 语音转写（34 秒语音）、deepseek-chat 端到端 Agent（2 步 navigate → done）
-- 视频转写需自行安装 ffmpeg；`blob:` 视频无法抓取
+### 使用前提
+- 视频转写需系统安装 ffmpeg（未安装时转写会报错提示）
+
+### 能力边界
+- `blob:` 视频无法抓取
 - 元素编号（`index`）依赖最近一次快照，页面重排后请用「选择器」定位
-- 抓取库用 JSON 文件存储，页面数上万时建议换 SQLite（课程也提到实体关系应入库）
-- 反爬能力有限：仅做了基础特征隐藏，未做鼠标轨迹/指纹伪装
+- 抓取库用 JSON 文件存储，页面数上万时建议换 SQLite
+- 反检测能力有限：做了基础特征隐藏（`navigator.webdriver`、UA 去 Electron 标识）和**拟人化交互**（贝塞尔鼠标轨迹、可信点击、随机停顿）；**不做**验证码破解 / 代理轮换 / 指纹随机化
+
+### 合规抓取（默认开启）
+- 批量抓取前检查目标站 `robots.txt`，禁止的 URL 跳过
+- 被限流（HTTP 429 / 503）时退避（30 秒）后重试一次，仍被限流则停止
+- 检测到验证码 → 暂停批量并提示用户手动完成
+
+### 验证记录（2026-12-18）
+- qwen3-vl-plus 图片描述（3 张图）
+- qwen3-asr-flash 语音转写（34 秒语音）
+- deepseek-chat 端到端 Agent（2 步 navigate → done）

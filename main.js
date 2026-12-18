@@ -13,6 +13,7 @@ const TurndownService = require('turndown');
 const { cleanMarkdown, toSourcePage, refineSource } = require('./src/main/clean');
 const L = require('./src/main/library');
 const { runBatch } = require('./src/main/batch');
+const robots = require('./src/main/robots');
 const { createStore } = require('./src/main/store');
 // 视频转写模块可能尚未就绪/依赖缺失，缺失时降级为「不支持视频转写」而不是启动崩溃
 let video = null;
@@ -68,6 +69,8 @@ const defaultConfig = {
   cleanOnScrape: true,      // 抓取时自动跑纯代码清洗（去页脚/备案/导航噪声）
   refineOnScrape: false,    // 抓取时额外调模型精炼成 source 页（Lab1 模板，消耗 token）
   // 视频转写（课程：视频内容转成带时间戳文字）
+  respectRobots: true,      // 批量抓取前检查目标站 robots.txt（合规）
+  humanize: true,           // 拟人化交互：贝塞尔鼠标轨迹 + 可信点击 + 随机停顿
   allowEval: false,         // 是否允许 HTTP eval 动作（在页面执行任意 JS，高风险，默认关闭）
   videoEnabled: false,      // 抓到视频时做转写（需 ffmpeg + ASR 接口）
   asrModel: 'whisper-1',    // ASR 模型名
@@ -256,9 +259,9 @@ function createTab(url = HOME_PAGE) {
   // 反爬增强：去掉 UA 里的 Electron 标识（默认 UA 会让部分站点直接判定为自动化工具）
   try {
     const chromeVer = process.versions.chrome || '120.0.0.0';
-    v.webContents.setUserAgent(
-      `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVer} Safari/537.36`
-    );
+    const ua = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVer} Safari/537.36`;
+    v.webContents.setUserAgent(ua);
+    try { v.webContents.session.setUserAgent(ua, 'zh-CN,zh;q=0.9,en;q=0.8'); } catch { /* ignore */ }
   } catch {}
 
   const tab = { id: ++tabSeq, view: v, title: '新标签页', url, loading: false };
@@ -973,8 +976,68 @@ function locatorFrom(o = {}) {
 }
 
 // loc 可以是：数字下标 / CSS 选择器字符串 / {selector} / {role,name}
+// ---------- 拟人化交互（humanize，默认开）----------
+// 贝塞尔鼠标轨迹 + 可信点击（sendInputEvent 产生 isTrusted 事件）+ 随机停顿。
+// 不伪造硬件指纹、不做验证码破解。
+const HUMAN_TARGET_FN = `(function(loc){${LOCATOR_HELPERS}
+  const el = aiFind(loc);
+  if (!el) return null;
+  el.scrollIntoView({block:'center'});
+  const r = el.getBoundingClientRect();
+  if (!r || r.width <= 0 || r.height <= 0) return null;
+  return { x: Math.round(r.left + r.width * (0.35 + Math.random()*0.3)), y: Math.round(r.top + r.height * (0.35 + Math.random()*0.3)), name: aiName(el) || el.tagName };
+})`;
+
+let lastMouse = { x: 420, y: 260 };
+
+function buildHumanPath(x0, y0, x1, y1) {
+  // 二次贝塞尔：控制点偏离直线中点，产生弧度
+  const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+  const dx = x1 - x0, dy = y1 - y0;
+  const len = Math.max(1, Math.hypot(dx, dy));
+  const bend = Math.min(120, len * 0.25) * (Math.random() < 0.5 ? -1 : 1);
+  const cx = mx + (-dy / len) * bend + (Math.random() - 0.5) * 20;
+  const cy = my + (dx / len) * bend + (Math.random() - 0.5) * 20;
+  const steps = Math.max(6, Math.min(28, Math.round(len / 25)));
+  const pts = [];
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const u = 1 - t;
+    pts.push({
+      x: Math.round(u*u*x0 + 2*u*t*cx + t*t*x1 + (Math.random() - 0.5) * 2),
+      y: Math.round(u*u*y0 + 2*u*t*cy + t*t*y1 + (Math.random() - 0.5) * 2),
+    });
+  }
+  return pts;
+}
+
+async function humanMoveTo(wc, x, y) {
+  const pts = buildHumanPath(lastMouse.x, lastMouse.y, x, y);
+  for (const p of pts) {
+    try { wc.sendInputEvent({ type: 'mouseMove', x: p.x, y: p.y }); } catch { /* ignore */ }
+    await sleep(8 + Math.random() * 16);
+  }
+  lastMouse = { x, y };
+}
+
 async function actClick(loc) {
-  const r = await requireView().executeJavaScript(CLICK_FN + `(${JSON.stringify(loc)})`);
+  const wc = requireView();
+  if (loadConfig().humanize !== false) {
+    try {
+      const t = await wc.executeJavaScript(HUMAN_TARGET_FN + `(${JSON.stringify(loc)})`);
+      if (t && Number.isFinite(t.x) && Number.isFinite(t.y)) {
+        await sleep(120 + Math.random() * 380);   // 移动前停顿
+        await humanMoveTo(wc, t.x, t.y);
+        await sleep(60 + Math.random() * 140);    // 落点后停顿
+        wc.sendInputEvent({ type: 'mouseDown', x: t.x, y: t.y, button: 'left', clickCount: 1 });
+        await sleep(30 + Math.random() * 70);
+        wc.sendInputEvent({ type: 'mouseUp', x: t.x, y: t.y, button: 'left', clickCount: 1 });
+        await sleep(1200);
+        return '已点击 ' + (t.name || '');
+      }
+    } catch (e) { console.warn('[拟人点击] 失败，回退默认点击:', e.message); }
+  }
+  const r = await wc.executeJavaScript(CLICK_FN + `(${JSON.stringify(loc)})`);
   await sleep(1200); // 等 SPA 跳转/渲染
   return r;
 }
@@ -990,12 +1053,35 @@ async function actScroll(y) {
   await sleep(400);
   return `已滚动 ${y || 600}px`;
 }
+// 读取当前页的 HTTP 响应状态（performance navigation timing，Chromium 支持）
+async function pageResponseStatus() {
+  try {
+    const code = await requireView().executeJavaScript(
+      `(performance.getEntriesByType('navigation')[0] || {}).responseStatus || 0`
+    );
+    return Number(code) || 0;
+  } catch { return 0; }
+}
+
+// 简单的验证码识别：只看常见标记，命中就暂停批量、让用户手动完成
+async function detectCaptcha() {
+  try {
+    return await requireView().executeJavaScript(`(function(){
+      const el = document.querySelector('iframe[src*="captcha"], .geetest_holder, .geetest_panel, #nc_1_wrapper, .nc-container, .captcha-container, #captcha, [class*="captcha"]');
+      if (el) return true;
+      const t = (document.body && document.body.innerText || '').slice(0, 3000);
+      return /请完成(下方)?(安全)?验证|滑动验证|拖动滑块|人机验证|安全验证|验证码|verify you are (a )?human|i'?m not a robot/i.test(t);
+    })()`);
+  } catch { return false; }
+}
+
 async function actNavigate(url) {
   if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
   const wc = requireView();
   await wc.loadURL(url);
   await waitLoad(wc);
-  await sleep(800); // 给 SPA 二次渲染留时间
+  // 拟人化：随机停留（像人在看页面），代替固定 800ms
+  await sleep(loadConfig().humanize === false ? 800 : 600 + Math.random() * 900);
   return `已打开 ${wc.getURL()} ｜ ${wc.getTitle()}`;
 }
 async function actSave(name) {
@@ -1237,6 +1323,9 @@ async function dispatchAction(body) {
       emit: () => {},
       sleep,
       isStopped: () => false,
+      robotsAllowed: (url) => (loadConfig().respectRobots === false ? Promise.resolve(true) : robots.isAllowedByRobots(url)),
+      getStatus: pageResponseStatus,
+      detectCaptcha,
     });
     // 优雅退出：让 Chromium 把 Cookie/缓存正常落盘（强杀会丢登录态）
     case 'quit': {

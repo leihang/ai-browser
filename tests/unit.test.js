@@ -11,6 +11,7 @@ const L = require('../src/main/library');
 const { runBatch } = require('../src/main/batch');
 const { createStore } = require('../src/main/store');
 const video = require('../src/main/video');
+const robots = require('../src/main/robots');
 
 let pass = 0, fail = 0;
 const t = (name, fn) => {
@@ -279,6 +280,74 @@ const fakeDeps = (over = {}) => ({
   await t('detectVideos 注入代码异常时降级为空数组', async () => {
     const r = await video.detectVideos({ executeJavaScript: async () => { throw new Error('页面已关闭'); } }).catch(() => []);
     assert.ok(Array.isArray(r));
+  });
+
+  // ================= robots.txt 合规 =================
+  await t('robots.txt 解析：Disallow / Allow 基本规则', async () => {
+    const rules = robots.parseRobots('User-agent: *\nDisallow: /admin\nAllow: /admin/public\n');
+    assert.strictEqual(robots.isAllowedPath(rules, '/admin/secret'), false);
+    assert.strictEqual(robots.isAllowedPath(rules, '/admin/public/x'), true);
+    assert.strictEqual(robots.isAllowedPath(rules, '/page'), true);
+  });
+
+  await t('robots.txt 解析：* 通配符与 $ 结尾锚点', async () => {
+    const rules = robots.parseRobots('User-agent: *\nDisallow: /*.pdf$\n');
+    assert.strictEqual(robots.isAllowedPath(rules, '/a.pdf'), false);
+    assert.strictEqual(robots.isAllowedPath(rules, '/a.pdf?x=1'), true);
+  });
+
+  await t('robots 检查走缓存、fetch 可注入', async () => {
+    robots.clearCache();
+    let calls = 0;
+    const fetchFn = async () => { calls++; return { ok: true, text: async () => 'User-agent: *\nDisallow: /private\n' }; };
+    assert.strictEqual(await robots.isAllowedByRobots('https://example.com/private/x', { fetch: fetchFn }), false);
+    assert.strictEqual(await robots.isAllowedByRobots('https://example.com/ok', { fetch: fetchFn }), true);
+    assert.strictEqual(calls, 1);
+    robots.clearCache();
+  });
+
+  await t('批量：robots 禁止的 URL 被跳过', async () => {
+    const seen = [];
+    const s = await runBatch({ urls: ['https://a.com/no', 'https://a.com/ok'] }, {
+      navigate: async (u) => { seen.push(u); },
+      robotsAllowed: async (u) => !u.includes('/no'),
+      extract: async () => ({ title: 't', url: 'https://a.com/ok', markdown: 'x' }),
+      save: async () => ({ status: 'added', file: 'f.md' }),
+      sleep: async () => {},
+      emit: () => {},
+    });
+    assert.strictEqual(seen.length, 1);
+    assert.strictEqual(s.skipped, 1);
+  });
+
+  await t('批量：检测到验证码即暂停', async () => {
+    const seen = [];
+    const evs = [];
+    const s = await runBatch({ urls: ['https://a.com/1', 'https://a.com/2'] }, {
+      navigate: async (u) => { seen.push(u); },
+      extract: async () => ({ title: 't', url: 'https://a.com/1', markdown: 'x' }),
+      save: async () => ({ status: 'added', file: 'f.md' }),
+      sleep: async () => {},
+      emit: (e) => evs.push(e),
+      detectCaptcha: async () => true,
+    });
+    assert.strictEqual(seen.length, 1);
+    assert.ok(evs.some((e) => e.type === 'captcha'));
+  });
+
+  await t('批量：429 限流后退避重试一次', async () => {
+    let calls = 0;
+    let firstStatus = 429;
+    const s = await runBatch({ urls: ['https://a.com/1'] }, {
+      navigate: async () => { calls++; },
+      getStatus: async () => (calls === 1 ? firstStatus : 200),
+      extract: async () => ({ title: 't', url: 'https://a.com/1', markdown: 'x' }),
+      save: async () => ({ status: 'added', file: 'f.md' }),
+      sleep: async () => {},
+      emit: () => {},
+    });
+    assert.strictEqual(calls, 2);
+    assert.strictEqual(s.added, 1);
   });
 
   console.log(`\n===== 通过 ${pass} / ${pass + fail} =====`);

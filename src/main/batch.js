@@ -27,7 +27,7 @@ async function runBatch(spec = {}, deps) {
   const cap = Math.max(1, Math.min(Number(maxPages) || 10, 100));
   const [dMin, dMax] = Array.isArray(delayMs) && delayMs.length === 2 ? delayMs : [1200, 3200];
 
-  const summary = { total: 0, added: 0, updated: 0, unchanged: 0, failed: 0, pages: [] };
+  const summary = { total: 0, added: 0, updated: 0, unchanged: 0, failed: 0, skipped: 0, pages: [] };
   const emit = deps.emit || (() => {});
 
   const scrapeCurrent = async (label) => {
@@ -70,9 +70,40 @@ async function runBatch(spec = {}, deps) {
     summary.total++;
     emit({ type: 'progress', index: i + 1, total: list.length, url });
     try {
+      // 合规：抓之前看目标站 robots.txt；禁止就跳过，不硬闯
+      if (deps.robotsAllowed && (await deps.robotsAllowed(url)) === false) {
+        summary.skipped++;
+        summary.pages.push({ title: '(跳过)', url, status: 'skipped', error: 'robots.txt 不允许' });
+        emit({ type: 'robots-skip', url, message: `${url} 被 robots.txt 禁止抓取，已跳过` });
+        continue;
+      }
       await deps.navigate(url);
       if (deps.waitLoad) await deps.waitLoad();
       await deps.sleep(rand(600, 1200));        // 等 SPA 二次渲染
+
+      // 429 / 503 被限流 → 退避后重试一次（不连环重试）
+      if (deps.getStatus) {
+        let st = await deps.getStatus();
+        if (st === 429 || st === 503) {
+          const waitMs = 30000;
+          emit({ type: 'backoff', url, status: st, waitMs, message: `被限流（HTTP ${st}），等待 ${waitMs}ms 后重试一次` });
+          await deps.sleep(waitMs);
+          await deps.navigate(url);
+          if (deps.waitLoad) await deps.waitLoad();
+          await deps.sleep(rand(600, 1200));
+          st = await deps.getStatus();
+          if (st === 429 || st === 503) throw new Error(`HTTP ${st}（退避重试后仍被限流，已停止）`);
+        }
+      }
+
+      // 验证码 → 暂停整个批量，提示用户手动完成
+      if (deps.detectCaptcha && (await deps.detectCaptcha())) {
+        emit({ type: 'captcha', url, message: '检测到验证码：批量已暂停，请手动完成验证后重试' });
+        summary.failed++;
+        summary.pages.push({ title: '(验证码)', url, status: 'captcha' });
+        break;
+      }
+
       await scrapeCurrent(url);
     } catch (e) {
       summary.failed++;
