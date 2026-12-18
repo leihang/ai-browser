@@ -78,12 +78,21 @@ const DETECT_VIDEOS_FN = `(function collectVideos() {
 function isPrivateIPv4(h) {
   const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (!m) return false;
-  const a = Number(m[1]), b = Number(m[2]);
+  const o = m.slice(1, 5).map(Number);
+  if (o.some((n) => n < 0 || n > 255)) return true; // 非法八位组一律拒绝
+  const [a, b] = o;
   if (a === 0 || a === 10 || a === 127) return true;
   if (a === 169 && b === 254) return true;
   if (a === 172 && b >= 16 && b <= 31) return true;
   if (a === 192 && b === 168) return true;
   if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 192 && b === 0 && o[2] === 0) return true;      // 192.0.0.0/24
+  if (a === 198 && (b === 18 || b === 19)) return true;      // 198.18.0.0/15
+  if (a === 192 && b === 88 && o[2] === 99) return true;     // 192.88.99.0/24
+  if (a >= 240) return true;                                 // 240.0.0.0/4 + 广播
+  if (a === 192 && b === 0 && o[2] === 2) return true;       // TEST-NET-1
+  if (a === 198 && b === 51 && o[2] === 100) return true;    // TEST-NET-2
+  if (a === 203 && b === 0 && o[2] === 113) return true;     // TEST-NET-3
   return false;
 }
 
@@ -131,6 +140,12 @@ function isPrivateHost(host) {
     if ((g[0] & 0xffc0) === 0xfe80) return true;
     // fc00::/7 唯一本地地址
     if ((g[0] & 0xfe00) === 0xfc00) return true;
+    // ff00::/8 组播
+    if ((g[0] & 0xff00) === 0xff00) return true;
+    // 2001:db8::/32 文档地址
+    if (g[0] === 0x2001 && g[1] === 0x0db8) return true;
+    // fec0::/10 站点本地（已废弃）
+    if ((g[0] & 0xffc0) === 0xfec0) return true;
     // ::a.b.c.d IPv4-compatible（已废弃但仍可能被用来绕过）
     if (g.slice(0, 6).every((n) => n === 0)) {
       const v4 = `${g[6] >> 8}.${g[6] & 0xff}.${g[7] >> 8}.${g[7] & 0xff}`;
@@ -250,13 +265,14 @@ function getPinnedDispatcher() {
   return pinnedDispatcher;
 }
 
-// 有 undici 时用固定解析的 fetch；否则退回普通 fetch（仍做解析前校验）
+// DNS 固定必须生效：undici 不可用时直接拒绝，绝不静默退回无固定的普通 fetch
+// （否则 assertResolvedPublic 与真实连接之间存在 TOCTOU 窗口）
 function pinnedFetch(url, init) {
   const dispatcher = getPinnedDispatcher();
-  if (dispatcher && undici && typeof undici.fetch === 'function') {
-    return undici.fetch(url, { ...init, dispatcher });
+  if (!dispatcher || !undici || typeof undici.fetch !== 'function') {
+    throw new Error('安全组件 undici 未加载，已拒绝请求（无法固定 DNS 解析结果）');
   }
-  return fetch(url, init);
+  return undici.fetch(url, { ...init, dispatcher });
 }
 
 async function detectVideos(wc) {
@@ -391,7 +407,7 @@ async function transcribeVideo(wc, videoUrl, cfg, opts) {
     const apiDuration = toFiniteNumber(data.duration, NaN);
     const durationSec = Number.isFinite(lastEnd) && lastEnd > 0
       ? lastEnd
-      : (Number.isFinite(apiDuration) && apiDuration > 0 ? apiDuration : 0);
+      : (Number.isFinite(apiDuration) && apiDuration > 0 ? apiDuration : wavDurationSec(audioPath));
 
     return {
       text,
@@ -404,6 +420,66 @@ async function transcribeVideo(wc, videoUrl, cfg, opts) {
     await rmQuiet(videoPath);
     await rmQuiet(audioPath);
   }
+}
+
+// DashScope OpenAI 兼容模式：qwen3-asr-flash 用 chat/completions + input_audio（data URI）
+// 返回与 whisper verbose_json 同形状的最小子集：{ text, segments: [], duration: 0 }
+async function callAsrDashScopeChat(audioPath, cfg, timeoutMs) {
+  const baseURL = String(cfg.asrBaseURL || cfg.baseURL || '').replace(/\/+$/, '');
+  if (!baseURL) throw new Error('未配置语音转写接口地址（cfg.asrBaseURL 或 cfg.baseURL）');
+  const endpoint = `${baseURL}/chat/completions`;
+  let url;
+  try { url = new URL(endpoint); } catch { throw new Error('ASR 接口地址不是合法 URL'); }
+  if (!/^https?:$/.test(url.protocol)) throw new Error(`ASR 接口仅支持 http/https，当前为 ${url.protocol}`);
+  assertPublicHttpUrl(url.toString());
+  await assertResolvedPublic(url);
+
+  const apiKey = cfg.asrApiKey || cfg.apiKey || '';
+  const model = cfg.asrModel || 'qwen3-asr-flash';
+  const language = cfg.asrLanguage || 'zh';
+
+  const b64 = (await fs.promises.readFile(audioPath)).toString('base64');
+  const payload = {
+    model,
+    messages: [{
+      role: 'user',
+      content: [{ type: 'input_audio', input_audio: { data: `data:audio/wav;base64,${b64}` } }],
+    }],
+    asr_options: { language, enable_itn: true },
+  };
+
+  let resp;
+  try {
+    resp = await pinnedFetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (e) {
+    if (e && (e.name === 'TimeoutError' || e.name === 'AbortError')) {
+      throw new Error(`语音转写超时（超过 ${Math.round(timeoutMs / 1000)} 秒）`);
+    }
+    throw new Error(`语音转写请求失败：${e && e.message ? e.message : String(e)}`);
+  }
+
+  if (!resp.ok) {
+    const body = await resp.text().catch(() => '');
+    throw new Error(`语音转写接口错误 ${resp.status}：${body.slice(0, 200)}`);
+  }
+
+  let data;
+  try { data = await resp.json(); } catch (e) {
+    if (e && (e.name === 'TimeoutError' || e.name === 'AbortError')) {
+      throw new Error(`语音转写超时（超过 ${Math.round(timeoutMs / 1000)} 秒）`);
+    }
+    throw new Error(`语音转写接口返回的不是合法 JSON：${e && e.message ? e.message : String(e)}`);
+  }
+  const content = data && data.choices && data.choices[0] && data.choices[0].message
+    ? data.choices[0].message.content : '';
+  const text = typeof content === 'string' ? content.trim() : '';
+  if (!text) throw new Error('语音转写接口未返回文本内容');
+  return { text, segments: [], duration: 0 };
 }
 
 // ---------------------------------------------------------------------------
@@ -541,6 +617,12 @@ async function callAsr(audioPath, cfg, timeoutMs) {
   const model = cfg.asrModel || 'whisper-1';
   const language = cfg.asrLanguage || 'zh';
 
+  // DashScope 的 qwen3-asr-flash 走 chat/completions（input_audio），不是 OpenAI 的 /audio/transcriptions。
+  // 约定：模型名 qwen* 自动走 DashScope 通道；也可显式设 cfg.asrProtocol = 'dashscope-chat'。
+  if (cfg.asrProtocol === 'dashscope-chat' || (!cfg.asrProtocol && /^qwen/i.test(model))) {
+    return callAsrDashScopeChat(audioPath, cfg, timeoutMs);
+  }
+
   const buf = await fs.promises.readFile(audioPath);
   const form = new FormData();
   form.append('file', new Blob([buf], { type: 'audio/wav' }), 'audio.wav');
@@ -589,6 +671,27 @@ function fmtTime(sec) {
 }
 
 // 按时间戳组装 Markdown；没有 segments 时直接输出整段文字（保留头部）
+// 从 WAV 头算时长（DashScope 的 qwen3-asr-flash 不返回 segments/duration，用作兜底）
+function wavDurationSec(filePath) {
+  try {
+    const buf = fs.readFileSync(filePath);
+    if (buf.length < 44 || buf.toString('ascii', 0, 4) !== 'RIFF') return 0;
+    let offset = 12;
+    let byteRate = 0;
+    while (offset + 8 <= buf.length) {
+      const id = buf.toString('ascii', offset, offset + 4);
+      const size = buf.readUInt32LE(offset + 4);
+      if (id === 'fmt ') byteRate = buf.readUInt32LE(offset + 16);
+      if (id === 'data') {
+        if (!byteRate) return 0;
+        return Math.round(Math.min(size, buf.length - offset - 8) / byteRate);
+      }
+      offset += 8 + size + (size % 2);
+    }
+    return 0;
+  } catch { return 0; }
+}
+
 function buildMarkdown(segments, fullText, durationSec) {
   const header = segments.length
     ? `> 🎬 **视频转写**（时长 ${fmtTime(durationSec)}，共 ${segments.length} 段）`

@@ -46,7 +46,7 @@
 | **稳定选择器** | 快照输出 `role`/`name`/`cssPath`；支持「编号 / CSS 选择器 / role+name」三种定位 |
 | **Agent 视觉模式** | 每步截图交给多模态模型，可处理纯图片/canvas 页面 |
 | 图片多模态转写 | 抓取时把可见大图转成文字描述，原位替换 |
-| 视频转写 | ffmpeg 抽音频 + ASR，输出**带时间戳**文字（需装 ffmpeg） |
+| 视频转写 | ffmpeg 抽音频 + ASR，输出**带时间戳**文字（需装 ffmpeg）；DashScope `qwen3-asr-flash` 只返回整段文字（无时间戳） |
 
 ### 对外接口
 | 接口 | 用途 |
@@ -79,7 +79,7 @@ npm start
 | 抓取时自动清洗 | 默认开。纯代码去噪，不消耗 token |
 | 抓取时 AI 精炼 | 默认关。生成 source 页，**消耗 token** |
 | 图片转写 | 默认关。需填视觉模型（如 `qwen-vl-plus`、`glm-4v-flash`） |
-| 视频转写 | 默认关。需系统装 ffmpeg + ASR 接口（如 `whisper-1`） |
+| 视频转写 | 默认关。需系统装 ffmpeg + ASR 接口。`asrModel` 填 `whisper-1` 走 OpenAI `/audio/transcriptions` 兼容接口；填 `qwen3-asr-flash` 等 `qwen*` 模型自动走 DashScope chat 通道 |
 | 允许 eval | **默认关（高风险）**。开启后 HTTP 的 `eval` 动作才能在页面执行任意 JS |
 
 > macOS 装 ffmpeg：`brew install ffmpeg`
@@ -179,7 +179,7 @@ curl -X POST http://127.0.0.1:18765/api/action \
 
 ## 七、已知限制
 
-- **未验证**：真实视觉模型的图片描述、真实 ASR 服务、真实模型的端到端 Agent 任务（开发时用 mock 服务替代，无可用 Key）
+- **已用真实服务验证（2026-12-18）**：qwen3-vl-plus 图片描述（3 张图）、qwen3-asr-flash 语音转写（34 秒语音）、deepseek-chat 端到端 Agent（2 步 navigate → done）
 - 视频转写需自行安装 ffmpeg；`blob:` 视频无法抓取
 - 元素编号（`index`）依赖最近一次快照，页面重排后请用「选择器」定位
 - 抓取库用 JSON 文件存储，页面数上万时建议换 SQLite（课程也提到实体关系应入库）
