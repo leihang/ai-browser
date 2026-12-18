@@ -1,6 +1,6 @@
 {
   "name": "ai-browser",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "LLM Wiki 课实操：可被 AI 操作的 Electron 浏览器（网页→Markdown 清洗入库 + Agent 自动操作 + MCP/HTTP 接口）",
   "main": "main.js",
   "scripts": {
